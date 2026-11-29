@@ -10,6 +10,8 @@ services:
       - ./logs:/var/log
       - ./utils:/app/utils
       - ./app_logs:/app/logs
+      # cron 不會繼承容器環境變數，cron job 靠 load_dotenv() 讀這個檔案取得 API key
+      - ./.env:/app/.env:ro
       - /etc/localtime:/etc/localtime:ro
       - /etc/timezone:/etc/timezone:ro      
     env_file:

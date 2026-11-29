@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 import time
 from datetime import datetime
 from utils.steam_api import fetch_owned_games, fetch_store_name
@@ -39,7 +40,11 @@ def save_unavailable_titles(unavailable):
 
 def update_cached_game_titles(langs, sleep_time=4):
     log("🔍 讀取目前持有遊戲清單...")
-    owned_games = fetch_owned_games()
+    try:
+        owned_games = fetch_owned_games()
+    except Exception as e:
+        log(f"❌ 無法取得持有遊戲清單，本次不更新：{e}")
+        return False
     log(f"✅ 共 {len(owned_games)} 個遊戲將進行更新")
 
     existing_data = get_all_game_titles()
@@ -90,6 +95,7 @@ def update_cached_game_titles(langs, sleep_time=4):
                         updated_titles.get('japanese'))
 
     save_unavailable_titles(unavailable)
+    return True
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='更新 Steam 遊戲標題快取')
@@ -102,4 +108,4 @@ if __name__ == "__main__":
     else:
         langs = [args.lang] if args.lang in LANGUAGES else ['en']
 
-    update_cached_game_titles(langs, args.sleep)
+    sys.exit(0 if update_cached_game_titles(langs, args.sleep) else 1)

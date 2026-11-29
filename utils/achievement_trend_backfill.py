@@ -31,14 +31,15 @@ def backfill_appid(appid: int):
     trend_start = datetime.strptime(dates[0], "%Y-%m-%d")
 
     # 抓這個遊戲所有成就解鎖資料
-    achievements = fetch_achievements(appid)
-    if achievements is None:
-        log(f"⚠️ backfill_appid(): AppID {appid} 抓取成就失敗")
+    try:
+        achievements = fetch_achievements(appid)
+    except Exception as e:
+        log(f"❌ backfill_appid(): AppID {appid} 抓取成就失敗，不寫入: {e}")
         return
 
     # 整理每個成就的解鎖時間
     unlock_dates = []
-    for achievement in achievement_list:
+    for achievement in achievements:
         unlock_time = achievement.get("unlocktime", 0)
         if unlock_time > 0:
             dt = datetime.utcfromtimestamp(unlock_time)

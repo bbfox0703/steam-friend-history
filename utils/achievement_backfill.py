@@ -65,7 +65,11 @@ def insert_or_update_achievement_history(appid, date_counts):
 
 def process_appid(appid):
     print(f"🔍 {time.strftime('%Y-%m-%d %H:%M:%S')} 開始補資料 AppID: {appid}")
-    achievements = fetch_achievements(appid)
+    try:
+        achievements = fetch_achievements(appid)
+    except Exception as e:
+        print(f"❌ {time.strftime('%Y-%m-%d %H:%M:%S')} AppID {appid} 抓取失敗: {e}")
+        return False
     if not achievements:
         print(f"⚠️ {time.strftime('%Y-%m-%d %H:%M:%S')} AppID {appid} 沒有回傳任何成就資料")
         return False

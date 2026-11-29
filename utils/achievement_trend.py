@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 from datetime import datetime, timedelta
 from utils.db import (
@@ -43,6 +44,14 @@ def find_nearest_available_day(table: str, before_day: str) -> str | None:
 
 def update_trends():
     today = datetime.today().strftime('%Y-%m-%d')
+
+    # 🛡️ 先確認抓得到資料。抓不到（非公開、key 失效）就整次不寫入，避免沿用舊值蓋住問題
+    try:
+        recent_games = fetch_recent_games()
+    except Exception as e:
+        log(f"❌ update_trends(): 無法取得近期遊玩資料，本次不寫入：{e}")
+        return False
+
     yesterday = (datetime.today() - timedelta(days=1)).strftime('%Y-%m-%d')
 
     log(f"📈 更新成就與遊玩時間趨勢 - {today}")
@@ -74,27 +83,39 @@ def update_trends():
         log(f"⚠️ update_trends(): 遊玩時間資料讀取錯誤: {e}，使用空集合")
 
     # 抓今天 Steam 資料
-    recent_games = fetch_recent_games() or []
     log(f"🎮 update_trends(): 抓到最近遊玩 {len(recent_games)} 款遊戲")
 
     achievements_today = {}
     playtimes_today = {}
+    failed = []
+
+    # 上次已知值：今天稍早寫過的優先，其次是最近一天
+    known_achievements = {**yesterday_achievements, **get_achievements_by_date(today)}
+    known_playtimes = {**yesterday_playtimes, **get_playtime_by_date(today)}
 
     for idx, game in enumerate(recent_games):
         appid = game['appid']
         playtime = game.get('playtime_forever', 0)
 
+        # 🛡️ 累計時數不會減少；變少代表時數被隱藏或資料異常，保留舊值
+        known_playtime = known_playtimes.get(str(appid)) or 0
+        if playtime < known_playtime:
+            log(f"⚠️ update_trends(): AppID {appid} 時數異常（{known_playtime} → {playtime}），保留舊值")
+            playtime = known_playtime
+
         try:
             achievement_summary = fetch_achievement_summary(appid)
             if achievement_summary:
-                unlocked_count = achievement_summary.get('unlocked', 0)
+                achievements_today[str(appid)] = achievement_summary.get('unlocked', 0)
+            elif not known_achievements.get(str(appid)):
+                achievements_today[str(appid)] = 0  # 遊戲沒有成就
             else:
-                unlocked_count = 0
-            achievements_today[str(appid)] = unlocked_count
+                log(f"⚠️ update_trends(): AppID {appid} 原有成就但這次回傳空清單，保留舊值")
 
         except Exception as e:
-            log(f"⚠️ update_trends(): AppID {appid} 抓成就失敗: {e}")
-            achievements_today[str(appid)] = 0
+            # 🛡️ 不寫 0：留給下方沿用舊值；沒有舊值的新遊戲則等下次成功再寫入
+            failed.append(str(appid))
+            log(f"⚠️ update_trends(): AppID {appid} 抓成就失敗，保留舊值: {e}")
 
         playtimes_today[str(appid)] = playtime
 
@@ -120,9 +141,9 @@ def update_trends():
         all_dates = [yesterday]
         log(f"📅 update_trends(): 資料庫無歷史日期，初始化為昨日 {yesterday}")
 
-    for appid in yesterday_playtimes:
+    for appid in known_playtimes:
         if appid not in playtimes_today:
-            playtimes_today[appid] = yesterday_playtimes[appid]
+            playtimes_today[appid] = known_playtimes[appid]
 
     log(f"🔄 update_trends(): 對歷史日期回填: {', '.join(all_dates)}")
 
@@ -139,11 +160,11 @@ def update_trends():
             value = achievements_today.get(appid, 0)
             insert_or_update_achievement(date, appid, value)
 
-    # 🔁 若昨天出現但今天沒出現，補上昨天值
-    for appid in yesterday_achievements:
+    # 🔁 這次沒有抓到的，沿用上次已知值（不可用昨天的值蓋掉今天稍早已更新的值）
+    for appid in known_achievements:
         if appid not in achievements_today:
-            achievements_today[appid] = yesterday_achievements[appid]
-            log(f"🔁 AppID {appid} 今日沒出現，使用昨日成就值 {yesterday_achievements[appid]}")
+            achievements_today[appid] = known_achievements[appid]
+            log(f"🔁 AppID {appid} 本次沒有資料，使用上次已知成就值 {known_achievements[appid]}")
 
     # ✅ 正式寫入今天成就
     for appid, value in achievements_today.items():
@@ -161,7 +182,10 @@ def update_trends():
     for appid, value in playtimes_today.items():
         insert_or_update_playtime(today, appid, value)
 
+    if failed:
+        log(f"⚠️ update_trends(): {len(failed)}/{len(recent_games)} 款成就抓取失敗: {', '.join(failed)}")
     log("✅ update_trends(): 今日資料更新完成")
+    return True
 
 if __name__ == "__main__":
-    update_trends()
+    sys.exit(0 if update_trends() else 1)

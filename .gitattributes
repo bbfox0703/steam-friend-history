@@ -1,2 +1,12 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Linux 上執行的檔案一律 LF，避免從 Windows 建置時 CRLF 造成無法執行
+*.sh text eol=lf
+cronjob/* text eol=lf
+logrotate/* text eol=lf
+regit* text eol=lf
+ssh_container text eol=lf
+git_dev_switch text eol=lf
+supervisord.conf text eol=lf
+uv.lock text eol=lf

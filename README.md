@@ -126,6 +126,18 @@ COMPOSE_BAKE=true docker compose build
 docker compose up -d
 ```
 
+
+### 6. 本機開發 (使用 uv，不需全域 Python)
+Docker 部署不需要在主機安裝 uv 或 Python，以下只用於本機開發。  
+依賴定義在 `pyproject.toml`，鎖定版本在 `uv.lock`，Docker 建置也使用同一份 `uv.lock`。
+```bash
+uv sync                      # 建立 .venv (Python 3.12) 並安裝依賴
+uv run python app.py         # 啟動網站
+uv run python -m utils.cache_games --lang all --sleep 1
+uv add <package>             # 新增依賴
+uv lock --upgrade            # 升級鎖定版本，之後重建 docker image 生效
+```
+
 ## 完成後、連線網址
 http://伺服器ip:3000
 

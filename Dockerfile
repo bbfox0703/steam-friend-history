@@ -29,8 +29,15 @@ RUN apt-get update && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # --- 安裝 Python 套件 ---
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# 依賴由 pyproject.toml / uv.lock 管理，用 uv 依鎖定版本裝進系統 Python。
+# 不建 venv：cron script 使用固定路徑 /usr/local/bin/python3。uv 只在此步驟掛載，不留在 image 內。
+COPY pyproject.toml uv.lock ./
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.10,source=/uv,target=/usr/local/bin/uv \
+    set -e; \
+    export UV_PYTHON=/usr/local/bin/python3 UV_PYTHON_DOWNLOADS=never; \
+    uv export --locked --no-dev --no-emit-project -o /tmp/requirements.txt > /dev/null; \
+    uv pip install --system --no-cache -r /tmp/requirements.txt; \
+    rm /tmp/requirements.txt
 
 # --- 恢復互動模式（可選）---
 ENV DEBIAN_FRONTEND=dialog

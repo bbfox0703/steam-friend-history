@@ -12,3 +12,6 @@ database/*.json
 database/*.db
 database/*.db.*
 database/*.bak
+.venv/
+venv/
+.claude/

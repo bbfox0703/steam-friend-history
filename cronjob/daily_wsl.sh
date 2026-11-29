@@ -5,7 +5,8 @@ BASE_DIR="/home/pi/steam-friend-history"
 DB="$BASE_DIR/database"
 BK="$BASE_DIR/backups"
 LOG="/var/log/cron_exec.log"
-PY="$BASE_DIR/venv/bin/python"
+# 需先在 BASE_DIR 執行過 uv sync
+PY="$BASE_DIR/.venv/bin/python"
 
 echo "🕒 daily.sh started at $(date)" >> $LOG
 echo "🔍 daily cron: Working dir: $(pwd)" >> $LOG

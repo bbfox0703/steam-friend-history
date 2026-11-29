@@ -5,3 +5,5 @@
 /database/*.db
 /database/*.bak
 __pycache__/
+.venv/
+venv/

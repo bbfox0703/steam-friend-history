@@ -1,0 +1,18 @@
+[project]
+name = "steam-friend-history"
+version = "0.1.0"
+description = "Steam friend list history tracker (Flask)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "Flask>=3.0,<4.0",
+    "python-dotenv>=1.0.0,<2.0",
+    "requests>=2.32.0,<3.0",
+    "pandas>=2.2.0,<4.0",
+    # Windows 沒有系統時區資料庫，zoneinfo 需要此套件
+    "tzdata; sys_platform == 'win32'",
+]
+
+# 這是應用程式而非套件，不需要 build / install 專案本身
+[tool.uv]
+package = false

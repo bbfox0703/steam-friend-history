@@ -18,7 +18,11 @@ def log(msg):
 
 def warmup_game_info_cache(langs=["en", "tchinese", "japanese"], sleep_time=5):
     log("♨️ 開始批次快取遊戲名稱...")
-    owned_games = fetch_owned_games()
+    try:
+        owned_games = fetch_owned_games()
+    except Exception as e:
+        log(f"❌ 無法取得持有遊戲清單，本次不快取：{e}")
+        return
     time.sleep(1)
     for idx, game in enumerate(owned_games):
         appid = game.get("appid")

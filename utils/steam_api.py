@@ -47,6 +47,29 @@ def load_cached_titles():
         _cached_titles = get_all_game_titles()
     return _cached_titles
 
+class SteamDataUnavailableError(Exception):
+    """拿不到資料（非公開、key 失效、API 錯誤）。與「確實沒有資料」不同，呼叫端不可當成 0 或空清單寫入。"""
+
+def _require_credentials():
+    if not API_KEY or not STEAM_ID:
+        raise SteamDataUnavailableError("未設定 STEAM_API_KEY 或 STEAM_USER_ID（檢查 .env 是否有掛載到 /app/.env）")
+
+# 🛡️ 取得 IPlayerService 的 response。遊戲詳細資料非公開時，Steam 仍回 200 但 response 是空的（連 count 欄位都沒有）
+def _get_player_service(what, url, count_field, **kwargs):
+    _require_credentials()
+    resp = safe_api_get(url, **kwargs)
+    if resp.status_code in (401, 403):
+        raise SteamDataUnavailableError(f"{what}：HTTP {resp.status_code}，STEAM_API_KEY 可能無效")
+    if resp.status_code != 200:
+        raise SteamDataUnavailableError(f"{what}：HTTP {resp.status_code}")
+    try:
+        data = resp.json().get('response', {})
+    except ValueError:
+        raise SteamDataUnavailableError(f"{what}：回傳內容不是 JSON")
+    if count_field not in data and 'games' not in data:
+        raise SteamDataUnavailableError(f"{what}：回傳空資料，「遊戲詳細資料」可能設為非公開")
+    return data
+
 class FriendListPrivateError(Exception):
     """GetFriendList 回 401：好友清單非公開（或 API key 無效）。"""
 
@@ -265,6 +288,7 @@ def update_friend_list():
 
 
 # 🏆 查詢某遊戲成就清單，支援 SQLite 快取（如為全成就）
+# 回傳 [] 代表遊戲確實沒有成就；抓取失敗時 raise，呼叫端不可當成 0
 def fetch_achievements(appid):
     log(f"🔍 fetch_achievements(appid={appid})")
 
@@ -277,11 +301,14 @@ def fetch_achievements(appid):
     # 沒命中則呼叫 API
     url = f"https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?key={API_KEY}&steamid={STEAM_ID}&appid={appid}"
     try:
+        _require_credentials()
         response = safe_api_get(url, timeout=10)
         time.sleep(0.2)
         if response.status_code == 200:
-            data = response.json()
-            achievements = data.get('playerstats', {}).get('achievements', [])
+            stats = response.json().get('playerstats', {})
+            if not stats.get('success', False):
+                raise SteamDataUnavailableError(f"Steam API 回傳失敗：{stats.get('error', '無錯誤訊息')}")
+            achievements = stats.get('achievements', [])
 
             unlocked = [a for a in achievements if a.get("achieved") == 1 and a.get("unlocktime", 0) > 0]
             if achievements and len(unlocked) == len(achievements):
@@ -295,16 +322,20 @@ def fetch_achievements(appid):
         elif response.status_code == 400:
             # ⚡ 特別處理無成就遊戲
             err_data = response.json()
-            if 'error' in err_data.get('playerstats', {}):
+            if 'no stats' in err_data.get('playerstats', {}).get('error', ''):
                 log(f"⚠️ AppID {appid} 無成就，跳過")
                 return []
             else:
-                raise Exception(f"Steam API Error: {response.status_code} {response.text}")
+                raise SteamDataUnavailableError(f"Steam API Error: {response.status_code} {response.text[:200]}")
+        elif response.status_code == 403 and 'not public' in response.text:
+            raise SteamDataUnavailableError("「遊戲詳細資料」設為非公開，無法取得成就")
         else:
-            raise Exception(f"Steam API Error: {response.status_code} {response.text}")
+            raise SteamDataUnavailableError(f"Steam API Error: {response.status_code} {response.text[:200]}")
     except Exception as e:
-        log(f"❌ Fetch achievements failed: {e}")
-        return []
+        log(f"❌ Fetch achievements failed (appid={appid}): {e}")
+        if isinstance(e, SteamDataUnavailableError):
+            raise
+        raise SteamDataUnavailableError(mask_key(e)) from e
 
 # ****** fetch_achievement_data 並未使用到 
 # ****** 如有使用到時移除此註解
@@ -320,20 +351,16 @@ def fetch_achievement_data(appid, steam_id=None):
         raise Exception(f"Steam API Error: {response.status_code} {response.text}")
     return response.json().get("playerstats", {})
 
-# 📈 成就摘要（已解鎖 / 總數）
+# 📈 成就摘要（已解鎖 / 總數）；None 代表遊戲沒有成就，抓取失敗時 raise SteamDataUnavailableError
 def fetch_achievement_summary(appid):
     log(f"🔄 fetch_achievement_summary(appid={appid})")
-    try:
-        achievements = fetch_achievements(appid)  # ✅ 會使用快取
-        if not achievements:
-            return None
-        unlocked = sum(1 for a in achievements if a.get("achieved", 0) == 1)
-        total = len(achievements)
-        log(f"✅ appid={appid}, unlocked={unlocked}, total={total}")
-        return {"unlocked": unlocked, "total": total}
-    except Exception as e:
-        log(f"❌ Fetch achievement summary failed: {e}")
+    achievements = fetch_achievements(appid)  # ✅ 會使用快取
+    if not achievements:
         return None
+    unlocked = sum(1 for a in achievements if a.get("achieved", 0) == 1)
+    total = len(achievements)
+    log(f"✅ appid={appid}, unlocked={unlocked}, total={total}")
+    return {"unlocked": unlocked, "total": total}
 
 # 查目前持有的遊戲 (原本 fetch_owned_games 保留)
 # 🎮 查詢帳號持有的所有遊戲清單（含 appid 與名稱）
@@ -341,13 +368,10 @@ def fetch_owned_games(lang="en"):
     url = f"https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key={API_KEY}&steamid={STEAM_ID}&include_appinfo=true&l={lang}"
     log(f"🔍 fetch_owned_games()")
     try:
-        response = safe_api_get(url, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            return data.get('response', {}).get('games', [])
+        return _get_player_service("持有遊戲", url, 'game_count', timeout=10).get('games', [])
     except Exception as e:
         log(f"⚠️ Fetch owned games error: {e}")
-    return []    
+        raise
 
 # 查單個遊戲標題
 # 🏷️ 取得快取中指定 AppID 的遊戲名稱
@@ -446,10 +470,7 @@ def fetch_store_name(appid, lang="en"):
 def fetch_recent_games():
     url = f"https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?key={API_KEY}&steamid={STEAM_ID}"
     log(f"🔍 fetch_recent_games(): {url}")
-    resp = safe_api_get(url)
-    if resp.status_code == 200:
-        return resp.json().get('response', {}).get('games', [])
-    return []
+    return _get_player_service("近期遊玩", url, 'total_count').get('games', [])
 
 # 🔢 統計某遊戲目前解鎖的成就數
 def fetch_achievement_count(appid):
@@ -467,6 +488,7 @@ def fetch_achievement_count(appid):
 def fetch_current_level():
     url = f"https://api.steampowered.com/IPlayerService/GetSteamLevel/v1/?key={API_KEY}&steamid={STEAM_ID}"
     try:
+        _require_credentials()
         response = safe_api_get(url)
         if response.status_code == 200:
             data = response.json()

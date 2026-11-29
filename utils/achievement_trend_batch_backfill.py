@@ -21,11 +21,15 @@ def log(msg):
         f.write(full_msg + "\n")
 
 def backfill_one_appid(appid: str, date_list: list[str]):
-    achievement_list = fetch_achievements(appid)
+    try:
+        achievement_list = fetch_achievements(appid)
+    except Exception as e:
+        log(f"❌ backfill_one_appid(): AppID {appid} 抓取失敗，不寫入: {e}")
+        return False
 
-    if achievement_list is None or not achievement_list:
-        log(f"⚠️ backfill_one_appid(): AppID {appid} 沒有成就或抓取失敗")
-        return
+    if not achievement_list:
+        log(f"ℹ️ backfill_one_appid(): AppID {appid} 沒有成就")
+        return False
 
     unlock_dates = []
     for achievement in achievement_list:
